@@ -1,0 +1,462 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN @map("ADMIN")
+  ORG_USER    @map("USER")
+  RESIDENT
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  PROPERTY_MANAGER @map("PM")
+  LEASING_AGENT    @map("LEASING")
+  MAINTENANCE
+  ACCOUNTING
+}
+
+enum UnitStatus {
+  VACANT
+  OCCUPIED
+  MAINTENANCE @map("DOWN")
+  MODEL
+  TURN
+  READY
+  MAKE_READY
+}
+
+enum LeaseStatus {
+  DRAFT
+  PENDING
+  ACTIVE
+  EXPIRED    @map("ENDED")
+  TERMINATED
+  NOTICE
+}
+
+enum WorkOrderStatus {
+  OPEN
+  ASSIGNED    @map("SCHEDULED")
+  IN_PROGRESS
+  COMPLETED   @map("DONE")
+  CANCELLED   @map("CANCELED")
+  ON_HOLD
+
+  @@map("WOStatus")
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  PARTIAL
+}
+
+enum PaymentType {
+  RENT
+  DEPOSIT
+  LATE_FEE
+  OTHER
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  EMERGENCY
+}
+
+model User {
+  id            String   @id @default(cuid())
+  name          String
+  email         String   @unique
+  emailVerified Boolean
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sessions Session[]
+  accounts Account[]
+
+  // Custom fields
+  role     UserRole @default(ORG_USER)
+  password String?  @db.Text
+
+  // Organization Relation
+  organizationId String?       @map("organization_id")
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+
+  // Relations
+  assignedWorkOrders WorkOrder[]        @relation("UserAssignedWorkOrders")
+  documents          Document[]         @relation("UserUploadedDocuments")
+  userOrganizations  UserOrganization[]
+  residents          Resident?
+
+  // Stripe
+  stripeCustomerId       String?   @unique @map("stripe_customer_id")
+  stripeSubscriptionId   String?   @unique @map("stripe_subscription_id")
+  stripePriceId          String?   @map("stripe_price_id")
+  stripeCurrentPeriodEnd DateTime? @map("stripe_current_period_end")
+
+  @@index([organizationId])
+  @@map("users")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime
+  updatedAt DateTime
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime
+  updatedAt             DateTime
+
+  @@map("accounts")
+}
+
+model Verification {
+  id         String    @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime?
+  updatedAt  DateTime?
+
+  @@map("verifications")
+}
+
+model Invitation {
+  id             String    @id @default(cuid())
+  email          String
+  organizationId String    @map("organization_id")
+  role           OrgRole   @default(PROPERTY_MANAGER)
+  token          String    @unique
+  expiresAt      DateTime  @map("expires_at")
+  acceptedAt     DateTime? @map("accepted_at")
+  createdBy      String    @map("created_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([email])
+  @@index([token])
+  @@index([organizationId])
+  @@map("invitations")
+}
+
+model Organization {
+  id               String  @id @default(cuid())
+  name             String
+  slug             String  @unique @default(cuid())
+  stripeCustomerId String? @map("stripe_id")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  users             User[]
+  properties        Property[]
+  leases            Lease[]
+  residents         Resident[]
+  workOrders        WorkOrder[]
+  payments          Payment[]
+  documents         Document[]
+  userOrganizations UserOrganization[]
+  invitations       Invitation[]
+
+  @@map("organizations")
+}
+
+model Property {
+  id             String       @id @default(cuid())
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String? @db.Text
+  type        String? // Rent, Sale, Sold
+  category    String? // Villa, Residence, Apartment, etc.
+  status      String  @default("Active") // Active, Pending, Archived
+
+  // Location
+  address   String  @map("address_1")
+  address2  String? @map("address_2")
+  city      String
+  state     String
+  zip       String  @map("postal_code")
+  country   String  @default("US")
+  latitude  Float?
+  longitude Float?
+
+  // Financials
+  price    Decimal? @db.Decimal(10, 2)
+  currency String   @default("USD")
+
+  // Specs
+  bedrooms  Int?
+  bathrooms Int?
+  sizeSqft  Int?
+  floors    Int? @default(1)
+  yearBuilt Int?
+
+  // Media & Features
+  image     String? // Main image
+  images    String[] // Gallery
+  amenities String[]
+
+  // Timestamps
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  // Relations
+  units      Unit[]
+  workOrders WorkOrder[]
+  documents  Document[]
+
+  @@index([organizationId])
+  @@index([city, country])
+  @@index([type, category])
+  @@index([price])
+  @@map("properties")
+}
+
+model Unit {
+  id         String   @id @default(cuid())
+  propertyId String   @map("property_id")
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  unitNumber String     @map("unit_number")
+  status     UnitStatus @default(VACANT)
+  bedrooms   Int
+  bathrooms  Decimal    @db.Decimal(2, 1)
+  sqft       Int?
+  marketRent Int        @default(0)
+
+  // Timestamps
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  // Relations
+  leases         Lease[]     @relation("leases_unit_idTounits")
+  currentLeaseId String?     @unique @map("current_lease_id")
+  currentLease   Lease?      @relation("units_current_lease_idToleases", fields: [currentLeaseId], references: [id])
+  workOrders     WorkOrder[]
+  payments       Payment[]
+
+  @@index([propertyId])
+  @@map("units")
+}
+
+model Lease {
+  id             String       @id @default(cuid())
+  organizationId String       @default("default_org") @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  unitId String @map("unit_id")
+  unit   Unit   @relation("leases_unit_idTounits", fields: [unitId], references: [id], onDelete: Cascade)
+
+  startDate  DateTime    @map("start_date")
+  endDate    DateTime    @map("end_date")
+  rentAmount Int         @map("rent")
+  deposit    Int         @default(0)
+  status     LeaseStatus @default(DRAFT)
+
+  // Timestamps
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  // Relations
+  leaseResidents LeaseResident[]
+  documents      Document[]
+  payments       Payment[]
+  workOrders     WorkOrder[]
+  currentUnit    Unit?           @relation("units_current_lease_idToleases")
+
+  @@index([organizationId])
+  @@index([unitId])
+  @@map("leases")
+}
+
+model Resident {
+  id             String       @id @default(cuid())
+  organizationId String       @default("default_org") @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  firstName String @map("name")
+  lastName  String @default("")
+
+  email        String  @unique
+  phone        String?
+  portalUserId String? @unique @map("portal_user_id")
+  user         User?   @relation(fields: [portalUserId], references: [id])
+
+  // Timestamps
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  // Relations
+  leaseResidents LeaseResident[]
+  payments       Payment[]
+
+  @@index([organizationId])
+  @@map("residents")
+}
+
+model LeaseResident {
+  id         String  @id @default(cuid())
+  leaseId    String  @map("lease_id")
+  residentId String  @map("resident_id")
+  isPrimary  Boolean @default(false) @map("is_primary")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  lease    Lease    @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  resident Resident @relation(fields: [residentId], references: [id], onDelete: Cascade)
+
+  @@unique([leaseId, residentId])
+  @@map("lease_residents")
+}
+
+model WorkOrder {
+  id             String       @id @default(cuid())
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  propertyId     String?      @map("property_id")
+  property       Property?    @relation(fields: [propertyId], references: [id])
+
+  unitId String? @map("unit_id")
+  unit   Unit?   @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  leaseId String? @map("lease_id")
+  lease   Lease?  @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+
+  title       String
+  description String
+  category    String          @default("GENERAL")
+  priority    Priority        @default(MEDIUM)
+  status      WorkOrderStatus @default(OPEN) @map("status")
+
+  assignedToId String? @map("assigned_to_id")
+  assignedTo   User?   @relation("UserAssignedWorkOrders", fields: [assignedToId], references: [id])
+
+  scheduledDate DateTime? @map("scheduled_date")
+
+  // Timestamps
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  @@index([organizationId])
+  @@map("work_orders")
+}
+
+model Payment {
+  id             String       @id @default(cuid())
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  leaseId        String?      @map("lease_id")
+  lease          Lease?       @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  unitId         String?      @map("unit_id")
+  unit           Unit?        @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  residentId     String?      @map("resident_id")
+  resident       Resident?    @relation(fields: [residentId], references: [id])
+
+  amount Int           @map("amount_cents")
+  status PaymentStatus @default(PENDING)
+
+  type            PaymentType
+  method          String      @default("MANUAL")
+  stripePaymentId String?     @map("external_id")
+
+  dueDate  DateTime  @default(now())
+  paidDate DateTime? @map("paid_at")
+  notes    String?
+
+  // Timestamps
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  @@index([organizationId])
+  @@map("payments")
+}
+
+model Document {
+  id             String       @id @default(cuid())
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  leaseId        String?      @map("lease_id")
+  lease          Lease?       @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  propertyId     String?      @map("property_id")
+  property       Property?    @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  name String
+  url  String @map("key")
+
+  type        String @default("OTHER")
+  contentType String @map("content_type")
+  size        Int?
+
+  uploadedById String @map("uploaded_by_id")
+  uploadedBy   User   @relation("UserUploadedDocuments", fields: [uploadedById], references: [id])
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("uploaded_at")
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([organizationId])
+  @@map("documents")
+}
+
+model UserOrganization {
+  id             String  @id @default(cuid())
+  userId         String  @map("user_id")
+  organizationId String  @map("organization_id")
+  role           OrgRole @default(PROPERTY_MANAGER) @map("org_role")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@map("user_organizations")
+}

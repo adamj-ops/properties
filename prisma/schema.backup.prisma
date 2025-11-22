@@ -1,0 +1,260 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ORG_USER
+  RESIDENT
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  PROPERTY_MANAGER
+  LEASING_AGENT
+  MAINTENANCE
+  ACCOUNTING
+}
+
+enum UnitStatus {
+  VACANT
+  OCCUPIED
+  MAINTENANCE
+  MODEL
+}
+
+enum LeaseStatus {
+  DRAFT
+  PENDING
+  ACTIVE
+  EXPIRED
+  TERMINATED
+}
+
+enum WorkOrderStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  PARTIAL
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?   @db.Text
+  role          UserRole  @default(ORG_USER)
+  
+  // Organization Relation
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  orgRole        OrgRole?
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  assignedWorkOrders WorkOrder[]
+  
+  @@index([organizationId])
+}
+
+model Organization {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  stripeCustomerId String?
+  
+  // Timestamps
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  users       User[]
+  properties  Property[]
+  leases      Lease[]
+  residents   Resident[]
+  workOrders  WorkOrder[]
+  payments    Payment[]
+  documents   Document[]
+}
+
+model Property {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  
+  name           String
+  address        String
+  city           String
+  state          String
+  zip            String
+  image          String?
+  
+  // Timestamps
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  // Relations
+  units          Unit[]
+  workOrders     WorkOrder[]
+  
+  @@index([organizationId])
+}
+
+model Unit {
+  id             String       @id @default(cuid())
+  propertyId     String
+  property       Property     @relation(fields: [propertyId], references: [id])
+  
+  unitNumber     String
+  status         UnitStatus   @default(VACANT)
+  bedrooms       Int
+  bathrooms      Float
+  sqft           Int
+  marketRent     Int          // In cents
+  
+  // Timestamps
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  // Relations
+  leases         Lease[]
+  workOrders     WorkOrder[]
+  
+  @@index([propertyId])
+}
+
+model Lease {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  unitId         String
+  unit           Unit         @relation(fields: [unitId], references: [id])
+  
+  startDate      DateTime
+  endDate        DateTime
+  rentAmount     Int          // In cents
+  status         LeaseStatus  @default(DRAFT)
+  
+  // Timestamps
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  // Relations
+  residents      Resident[]
+  documents      Document[]
+  payments       Payment[]
+  
+  @@index([organizationId])
+  @@index([unitId])
+}
+
+model Resident {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  
+  firstName      String
+  lastName       String
+  email          String
+  phone          String?
+  
+  // Timestamps
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  // Relations
+  leases         Lease[]      // Many-to-many (co-signers, roommates)
+  payments       Payment[]
+  
+  @@index([organizationId])
+}
+
+model WorkOrder {
+  id             String          @id @default(cuid())
+  organizationId String
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  propertyId     String
+  property       Property        @relation(fields: [propertyId], references: [id])
+  unitId         String?
+  unit           Unit?           @relation(fields: [unitId], references: [id])
+  
+  title          String
+  description    String
+  priority       String          // LOW, MEDIUM, HIGH, EMERGENCY
+  status         WorkOrderStatus @default(OPEN)
+  
+  assignedToId   String?
+  assignedTo     User?           @relation(fields: [assignedToId], references: [id])
+  
+  // Timestamps
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  
+  @@index([organizationId])
+  @@index([propertyId])
+  @@index([assignedToId])
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id])
+  leaseId        String?
+  lease          Lease?        @relation(fields: [leaseId], references: [id])
+  residentId     String?
+  resident       Resident?     @relation(fields: [residentId], references: [id])
+  
+  amount         Int           // In cents
+  status         PaymentStatus @default(PENDING)
+  type           String        // RENT, DEPOSIT, FEE
+  stripePaymentId String?
+  
+  dueDate        DateTime
+  paidDate       DateTime?
+  
+  // Timestamps
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  
+  @@index([organizationId])
+  @@index([leaseId])
+  @@index([residentId])
+}
+
+model Document {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  leaseId        String?
+  lease          Lease?       @relation(fields: [leaseId], references: [id])
+  
+  name           String
+  url            String
+  type           String       // LEASE, ADDENDUM, NOTICE
+  
+  // Timestamps
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  
+  @@index([organizationId])
+  @@index([leaseId])
+}
