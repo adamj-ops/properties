@@ -6,7 +6,14 @@ import { Prisma } from '@prisma/client'
 import { revalidatePath } from 'next/cache'
 
 export async function getProperties(filters: PropertyFilters = {}) {
+    console.log('[getProperties] Starting with filters:', filters)
+    
     try {
+        // Test database connection first
+        console.log('[getProperties] Testing database connection...')
+        await db.$connect()
+        console.log('[getProperties] Database connected successfully')
+
         const where: Prisma.PropertyWhereInput = {
             // Basic filters
             ...(filters.search && {
@@ -34,19 +41,40 @@ export async function getProperties(filters: PropertyFilters = {}) {
             }),
         }
 
+        console.log('[getProperties] Querying properties with where:', JSON.stringify(where, null, 2))
         const properties = await db.property.findMany({
             where,
             orderBy: { createdAt: 'desc' },
         })
+        console.log(`[getProperties] Found ${properties.length} properties`)
 
-        return { success: true, data: properties }
+        // Convert Decimal to number for client components
+        const serialized = properties.map(p => ({
+            ...p,
+            price: p.price ? Number(p.price) : null,
+        }))
+
+        console.log('[getProperties] Successfully serialized properties')
+        return { success: true, data: serialized }
     } catch (error) {
-        console.error('Failed to fetch properties:', error)
-        return { success: false, error: 'Failed to fetch properties' }
+        console.error('[getProperties] Error occurred:', error)
+        console.error('[getProperties] Error stack:', error instanceof Error ? error.stack : 'No stack trace')
+        console.error('[getProperties] Error details:', {
+            name: error instanceof Error ? error.name : 'Unknown',
+            message: error instanceof Error ? error.message : String(error),
+        })
+        
+        return { 
+            success: false, 
+            error: error instanceof Error ? error.message : 'Failed to fetch properties',
+            data: []
+        }
     }
 }
 
 export async function getPropertyById(id: string) {
+    console.log('[getPropertyById] Fetching property with id:', id)
+    
     try {
         const property = await db.property.findUnique({
             where: { id },
@@ -57,12 +85,24 @@ export async function getPropertyById(id: string) {
         })
 
         if (!property) {
+            console.log('[getPropertyById] Property not found:', id)
             return { success: false, error: 'Property not found' }
         }
 
-        return { success: true, data: property }
+        // Serialize Decimal fields
+        const serializedProperty = {
+            ...property,
+            price: property.price ? Number(property.price) : null,
+            units: property.units.map(unit => ({
+                ...unit,
+                bathrooms: unit.bathrooms ? Number(unit.bathrooms) : 0,
+            })),
+        }
+
+        console.log('[getPropertyById] Successfully fetched and serialized property')
+        return { success: true, data: serializedProperty }
     } catch (error) {
-        console.error('Failed to fetch property:', error)
+        console.error('[getPropertyById] Error occurred:', error)
         return { success: false, error: 'Failed to fetch property' }
     }
 }
